@@ -6,7 +6,7 @@
   "exports": {
     ".": "./dist/index.js"
   },
-  "author": "Mike Green <mike.is.green@gmail.com>",
+  "author": "Mike Green",
   "bin": {
     "sundrop": "dist/bin/sundrop.mjs"
   },
