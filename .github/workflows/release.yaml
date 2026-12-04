@@ -1,0 +1,116 @@
+name: Release Binaries
+
+# Runs when a release tag (vX.Y.Z) is pushed, or when main is updated (e.g. a PR merge that
+# brings in a tagged release commit). A release is only created once the tagged commit is on
+# main, and only if a GitHub release for that tag doesn't already exist, so both triggers firing
+# for the same version is harmless.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+# Serialize release runs so a tag push and a main push for the same version can't race.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  resolve-release:
+    name: Resolve release tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      should-release: ${{ steps.resolve.outputs.should-release }}
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Determine tag and whether to release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(jq -r .version package.json)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          skip() {
+            echo "::notice::Skipping release for $tag: $1"
+            echo "should-release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            skip "not a semver release tag"
+          fi
+          if ! git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            skip "tag does not exist"
+          fi
+          if ! git merge-base --is-ancestor "refs/tags/$tag" origin/main; then
+            skip "tagged commit is not on main yet"
+          fi
+          if gh release view "$tag" > /dev/null 2>&1; then
+            skip "release already exists"
+          fi
+
+          pkg_version="$(git show "refs/tags/$tag:package.json" | jq -r .version)"
+          if [[ "v$pkg_version" != "$tag" ]]; then
+            echo "::error::Tag $tag does not match package.json version $pkg_version at that commit"
+            exit 1
+          fi
+
+          echo "should-release=true" >> "$GITHUB_OUTPUT"
+
+  build-and-release:
+    name: Build and publish ${{ needs.resolve-release.outputs.tag }}
+    needs: resolve-release
+    if: needs.resolve-release.outputs.should-release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.resolve-release.outputs.tag }}
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ needs.resolve-release.outputs.tag }}
+
+      - name: Install Bun.js
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run unit tests
+        run: bun test
+
+      # Bun cross-compiles every target from a single runner.
+      - name: Compile bytecode executables
+        run: bun run compile linux-x64 linux-arm64 darwin-x64 darwin-arm64 windows-x64
+
+      - name: Smoke test linux-x64 binary
+        run: ./out/sundrop-linux-x64 --version
+
+      - name: Generate checksums
+        working-directory: out
+        run: sha256sum sundrop-* > SHA256SUMS.txt
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" out/sundrop-* out/SHA256SUMS.txt \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes
