@@ -39,6 +39,7 @@ Sundrop is a CLI tool (and library) that builds SVG sprite sheets. It scans proj
 Execute scripts using `bun run`:
 
 - `build` - compiles TypeScript to `dist/` via tsdown
+- `compile` - builds standalone bytecode executables of the CLI into `out/` (`bun run compile [target...]`, e.g. `linux-x64`). See comments in `scripts/compile.ts` for why it needs ESM output and a css-tree/csso CJS redirect. Cross-compiling downloads Bun runtimes from `registry.npmjs.org`, which the Claude Code sandbox blocks — the user runs those builds.
 - `format` - runs Biome formatter/linter with auto-fix on all source files
 - `lint` - runs Biome checks without auto-fix
 - `typecheck` - runs `tsc --noEmit` for project-wide static type check
