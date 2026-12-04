@@ -29,6 +29,7 @@
   },
   "scripts": {
     "build": "tsdown",
+    "compile": "bun scripts/compile.ts",
     "typecheck": "tsc --noEmit",
     "format": "biome check --write .",
     "lint": "biome check .",
